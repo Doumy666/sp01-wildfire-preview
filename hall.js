@@ -9,7 +9,7 @@ function makeHall(canvas){
   const scene=new T.Scene(), camera=new T.PerspectiveCamera(36,16/9,.025,80);
   scene.background=new T.Color(0xf6f6f6);camera.position.set(0,2,0);
   const wave=W.field(T), scarlet=W.field(T);
-  wave.uFog.value=.87;wave.uEdge.value=1.19;scarlet.uR.value=100;
+  wave.uFog.value=.87;wave.uEdge.value=1.48;wave.uStrike={value:0};scarlet.uR.value=100;
   const mat=(color,size,opt={})=>W.paint(T,wave,color,size,opt);
   const prop=(color,size,opt={})=>W.paint(T,scarlet,color,size,opt);
   const attach=(p,o,x=0,y=0,z=0)=>{p.add(o);o.position.set(x,y,z);return o;};
@@ -67,16 +67,17 @@ function makeHall(canvas){
       g.font='italic 24px Georgia,serif';g.fillText('Hogwarts',220,824);
     });
   }
-  const wall=mat(0x264fad,[6,6],{black:.065,pitch:.069,panel:1});
-  const stone=mat(0x5066af,[.4,6.3],{black:.14,pitch:.058,panel:1,tilt:1.26});
-  const dark=mat(0x19245c,[.7,2.7],{black:.57,pitch:.054,panel:1});
-  const rib=mat(0x19317d,[6.7,.6],{black:.34,pitch:.053});
-  const brass=mat(0xffaf27,[1.55,.45],{black:-.06,panel:1,glow:.08,pitch:.037});
-  const floorDark=mat(0x182976,[1.6,2.1],{black:.32,panel:1,pitch:.05,wood:.4,floor:1});
-  const floorLight=mat(0x398fc7,[1.6,2.1],{black:-.09,panel:1,pitch:.071,floor:1});
-  const outer=mat(0x471949,[1.41,2.06],{panel:1,black:.59,wood:1,pitch:.038});
-  const inner=mat(0xd15730,[1.4,2],{panel:1,black:.19,wood:1,pitch:.041});
-  const prints=[28,25,27,24,26,23].map(n=>mat(0xffda88,[1.31,1.88],{panel:1,black:-.33,stamp:decree(n),pitch:.045,glow:.06}));
+  // 色相成对落笔。保留原有的压墨量、笔距与木纹，纸面不受颜料选择影响。
+  const wall=mat(0x00daca,[6,6],{accent:0x168bff,black:.065,pitch:.069,panel:1});
+  const stone=mat(0xffb51c,[.4,6.3],{accent:0xff5817,black:.14,pitch:.058,panel:1,tilt:1.26});
+  const dark=mat(0x6235dc,[.7,2.7],{accent:0xe522ac,black:.57,pitch:.054,panel:1});
+  const rib=mat(0xff394b,[6.7,.6],{accent:0xff9210,black:.34,pitch:.053});
+  const brass=mat(0xffdb26,[1.55,.45],{accent:0xff9713,black:-.06,panel:1,glow:.08,pitch:.037});
+  const floorDark=mat(0x088bff,[1.6,2.1],{accent:0x00e7cc,black:.32,panel:1,pitch:.05,wood:.4,floor:1});
+  const floorLight=mat(0xffc629,[1.6,2.1],{accent:0xff721d,black:-.09,panel:1,pitch:.071,floor:1});
+  const outer=mat(0xea156d,[1.41,2.06],{accent:0x8933d6,panel:1,black:.59,wood:1,pitch:.038});
+  const inner=mat(0xff5a12,[1.4,2],{accent:0xffb814,panel:1,black:.19,wood:1,pitch:.041});
+  const prints=[28,25,27,24,26,23].map(n=>mat(0xffdf72,[1.31,1.88],{accent:0xffab38,panel:1,black:-.33,stamp:decree(n),pitch:.045,glow:.06}));
   const gallery=group(scene),decrees=[];
   function framed(p,x,y,z,index,side,tilt){
     const a=group(p,x,y,z);a.rotation.order='YXZ';a.rotation.y=-side*1.278;
@@ -117,9 +118,9 @@ function makeHall(canvas){
     }
   }
   // 远端尖拱窗。窗口与两条透视线把视线引回爆筒。
-  const glass=mat(0x168aff,[6.4,7.7],{glow:.58,black:-.15});
+  const glass=mat(0xffef92,[6.4,7.7],{accent:0xff9543,glow:.58,black:-.15});
   plate(gallery,glass,0,4.35,-38,7.62,9.1);
-  const vault=mat(0x2f56bc,[8,32],{pitch:.11,black:-.38,glow:.41,tilt:.9});
+  const vault=mat(0x16baff,[8,32],{accent:0x8255f6,pitch:.11,black:-.38,glow:.41,tilt:.9});
   box(gallery,vault,0,8.17,-21,8,.3,36);
   for(const side of [-1,1])box(gallery,vault,side*2.33,7.07,-21,4.1,.14,36).rotation.z=-side*.65;
   for(let j=-3;j<=3;j++)box(gallery,dark,j*.914,3,-37,.11,6,.23);
@@ -203,6 +204,39 @@ function makeHall(canvas){
   const tip=new T.Vector3(-.008,.932,.028);
   const center=fire.localToWorld(tip.clone());
   wave.uCenter.value.copy(center);
+  const fx=group(scene);
+  fx.visible=false;
+  // 光晕在光源所在的深度叠加，筒身和石柱可以遮住它。近镜限幅，不用全屏后期。
+  function halo(parent,color,radius){
+    const uniforms={tint:{value:new T.Color(color)},radius:{value:radius},power:{value:0}};
+    const light=mesh(parent,plane,new T.ShaderMaterial({
+      uniforms,transparent:true,depthWrite:false,toneMapped:false,blending:T.AdditiveBlending,
+      vertexShader:`
+        uniform float radius;
+        varying vec2 q;
+        void main(){
+          q=2.*position.xy;
+          vec4 p=modelViewMatrix[3];
+          p.xy+=q*min(radius,max(.01,-.56*p.z));
+          gl_Position=projectionMatrix*p;
+        }`,
+      fragmentShader:`
+        uniform vec3 tint;
+        uniform float power;
+        varying vec2 q;
+        void main(){
+          float r=length(q);
+          vec2 a=abs(mat2(.96,.28,-.28,.96)*q);
+          float rays=exp2(-95.*min(a.x,a.y)-8.*r);
+          float fire=exp2(-38.*r)+.46*rays;
+          float veil=(.39*exp2(-6.5*r)+.13*exp2(-4.*r*r))*(1.-smoothstep(.65,1.,r));
+          gl_FragColor=vec4(mix(tint,vec3(1.,.96,.64),min(1.,3.*fire)),power*(veil+fire));
+          #include <colorspace_fragment>
+        }`}));
+    light.frustumCulled=false;light.renderOrder=3;
+    return light;
+  }
+
   // 球壳上每条射线用一串带方向的短笔代替圆形贴图。拖尾取同一轨迹的历史时刻。
   const blooms=[];
   function bloom(f0,P,v,g,n,span,tail,colorA,colorB,width){
@@ -226,6 +260,7 @@ function makeHall(canvas){
         uniform vec3 hot,cool;
         varying vec4 brush;
         varying vec2 orient;
+        varying float head;
         vec3 at(float t){
           float d=(1.-exp(-1.7*t))/1.7;
           return position*d-vec3(0.,gravity*(t-d)/1.7,0.);
@@ -239,32 +274,172 @@ function makeHall(canvas){
           float a=(1.-smoothstep(.43+.29*seed,1.,age/life))*(1.-f*f);
           if(t<0.)a=0.;
           vec3 base=mix(hot,cool,track.z);
-          float flare=(1.-smoothstep(.0,.17,f))*(.67+.33*sin(seed*39.+age*31.));
-          brush=vec4(mix(base,vec3(1.,.97,.70),flare),a);
+          head=1.-smoothstep(0.,.08,f);
+          float flare=(1.-smoothstep(.0,.17,f))*(.78+.22*sin(seed*39.+age*31.));
+          brush=vec4(mix(base,vec3(1.,1.,.83),flare),a*smoothstep(.22,.87,-p.z));
           gl_Position=projectionMatrix*p;
-          gl_PointSize=clamp(thick*16./max(-p.z,.2)*(.59+.52*seed)*(1.-.58*f),1.,33.);
+          gl_PointSize=clamp(thick*19./max(-p.z,.35)*(.59+.52*seed)*(1.-.58*f),1.,38.)*(1.+1.5*head);
+          if(brush.a<.01)gl_Position=vec4(2.,2.,2.,1.);
         }`,
       fragmentShader:`
-        varying vec4 brush; varying vec2 orient;
+        varying vec4 brush; varying vec2 orient; varying float head;
         void main(){
           vec2 q=gl_PointCoord*2.-1.;q.y=-q.y;
           vec2 uv=vec2(dot(q,orient),dot(q,vec2(-orient.y,orient.x)));
-          float r=length(uv*vec2(1.,2.7));
-          float a=brush.a*(1.-smoothstep(.38,1.,r));
+          float r=length(uv*vec2(1.,2.7))*(1.+1.5*head);
+          float a=brush.a*(1.-smoothstep(.38,1.,r)+.43*head*exp2(-5.*dot(q,q)));
           if(a<.025)discard;
-          gl_FragColor=vec4(brush.rgb,a);
+          gl_FragColor=vec4(brush.rgb+vec3(1.,.81,.38)*head*(1.-smoothstep(0.,.72,r)),min(1.,a));
           #include <colorspace_fragment>
         }`});
-    const obj=attach(scene,new T.Points(geom,material),...P);
-    obj.frustumCulled=false;obj.visible=false;
-    blooms.push({obj,uniforms,f0,span});
+    const obj=attach(fx,new T.Points(geom,material),...P);
+    obj.frustumCulled=false;obj.visible=false;obj.renderOrder=2;
+    const light=halo(obj,colorB,v*.43);
+    blooms.push({obj,light,uniforms,f0,span});
   }
-  bloom(15,center.toArray(),.66,1.2,39,.54,.16,0xff420e,0xffc12b,1.12);
-  bloom(52,[-1.19,4.16,-10.8],5.9,3.5,106,1.12,.39,0xff1845,0xffcd25,7.2);
-  bloom(64,[1.32,4.59,-12.4],6.3,3.5,113,1.14,.34,0xfa176b,0xffae27,8.8);
-  bloom(77,[.02,3.91,-15.1],5.4,3.3,83,.99,.33,0x1dd0ff,0xfff3c3,7.8);
-  bloom(95,[-.89,3.17,-6.7],2.2,2.5,56,.82,.25,0xff7a17,0xffcd25,4.2);
+  bloom(15,center.toArray(),.84,1.2,39,.54,.16,0xff420e,0xffc12b,1.46);
+  bloom(52,[-1.35,3.46,-11.6],6.9,3.5,106,1.12,.39,0xff193c,0xffb20b,7.2);
+  bloom(64,[1.42,3.68,-13.3],7.3,3.5,113,1.14,.34,0xff0878,0xffb31a,8.8);
+  bloom(77,[.02,3.91,-15.1],6.8,3.3,83,.99,.33,0x00bbff,0x48ffe7,8.4);
+  bloom(93,[-.49,2.91,-12.87],5.5,2.5,56,.89,.25,0xff4810,0xffdf35,6.6);
 
+  // 摄影机与掠镜弹共享米制轨道。每一发都从远处起飞，跨过镜头所在的 Z 平面。
+  const travel=i=>8.8*W.ramp(12,104,i)*(1-W.ramp(108,168,i));
+  const passes=[
+    [36,57,-1,2.16,0xff6810],[43,67,1,1.39,0x00ecff],
+    [54,80,-1,1.32,0xff2387],[63,87,1,2.54,0xffab13],
+    [74,98,-1,2.62,0x00f7df],[83,109,1,1.49,0xff317d],
+    [93,117,-1,1.67,0xff9715],[101,126,1,2.32,0xff651b]
+  ].map(([start,end,side,y,color])=>{
+    const from=new T.Vector3(1.35*side,3.6-y*.33,-travel(start)-6.6);
+    const delta=new T.Vector3(.83*side,y,-travel(end)+.28).sub(from);
+    return {start,life:end-start,from,delta,color,light:halo(fx,color,.92)};
+  });
+
+  // 一张六段三棱刮刀面反复实例化。零寿命的笔根植建筑，其余按出生帧做抛射。
+  function paintFlight(){
+    const geo=new T.InstancedBufferGeometry(),verts=[],indices=[];
+    for(let j=0;j<=6;j++){
+      for(let k=-1;k<=1;k++)verts.push(j/6,k,0);
+      if(j<6)for(const a of [j*3,j*3+1])indices.push(a,a+3,a+1,a+1,a+3,a+4);
+    }
+    geo.setAttribute('position',new T.Float32BufferAttribute(verts,3));
+    geo.setIndex(indices);
+    let seed=0x51ac0;
+    const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+    const signed=()=>2*rand()-1;
+    const warm=[0xff4c12,0xff9810,0xffdf17,0xfff090,0xf91962];
+    const cold=[0x00ebdf,0x167bff,0x37fff4,0x8044ff,0xfe2986];
+    const pick=palette=>palette[Math.floor(rand()*palette.length)];
+    const roots=[],cuts=[],kicks=[],dyes=[],tint=new T.Color();
+    function stroke(origin,axis,width,kick,color,start=0,life=0){
+      roots.push(...origin,rand());cuts.push(...axis,width);
+      kicks.push(...kick,start);tint.set(color);dyes.push(tint.r,tint.g,tint.b,life);
+    }
+    for(let j=0;j<8;j++){
+      const z=-5.07-4.23*j;
+      // 绕拱顶卷起，沿柱身剥离，地面长笔向消失点收拢。
+      for(let k=0;k<112;k++){
+        const a=Math.PI*rand(),x=Math.cos(a),y=Math.sin(a),l=.2+.81*rand();
+        stroke([x*(2.52+.24*signed()),3.72+y*(3.78+.43*signed()),z+.38*signed()],
+          [-y*l,x*l*1.36,.22*signed()],.018+.088*rand(),[-.53*x,-.62*y,.38],pick(k%3?warm:cold));
+      }
+      for(const side of [-1,1]){
+        for(let k=0;k<86;k++){
+          const y=.14+4.36*rand(),s=Math.sin(y*2.7+side);
+          stroke([side*(2.61+.13*signed()),y,z+.41*signed()],
+            [side*.19*s,.18+.69*rand(),.27*s],.013+.074*rand(),
+            [-side*(.35+.85*rand()),.34*s,.55*rand()],pick(k%4?warm:cold));
+        }
+        for(let k=0;k<49;k++){
+          const x=rand()*2.74;
+          stroke([side*x,.025+.043*rand(),z-rand()*4.23],
+            [.28*Math.sin(2*x+z),.046*signed(),.35+rand()],.025+.105*rand(),
+            [-side*.15,rand()*.59,.74],pick(k%3?cold:warm));
+        }
+      }
+    }
+    // 柱间的飞漆先于长笔脱离，近大远小，穿插在告示和烟花之间。
+    for(let k=0;k<1344;k++){
+      const side=k%2?1:-1,d=5+rand()*17,l=.045+.32*rand()**2;
+      stroke([side*(2.38+.34*rand()),.28+4.4*rand(),-d],
+        [-side*l,l*signed(),l*(.4+1.4*rand())],l*(.08+.21*rand()),
+        [-side*(.5+2.6*rand()),1.85*signed()-.7,1.2+5.6*rand()],
+        pick(k%3?warm:cold),27+1.6*d+36*rand(),31+28*rand());
+    }
+    // 同一发的金白笔芯、色带与碎屑共享轨迹；延后出生让拖尾弯过镜头两肩。
+    for(const {start,life,from,delta,color} of passes){
+      for(let k=0;k<132;k++){
+        const lag=rand(),scatter=(k<30?.046:.41)*(.19+lag);
+        const l=k<30?.17+.16*rand():.016+.11*rand();
+        stroke(from.toArray(),[delta.x*l*.5+scatter*signed()*.23,
+          delta.y*l*.47+scatter*signed()*.32,delta.z*l],l*(.06+.13*rand()),
+          [delta.x+scatter*signed(),delta.y+scatter*signed(),delta.z+.46*signed()*lag],
+          k<8?0xfff8b0:k%4?color:pick(warm),start+lag*10,life);
+      }
+    }
+    for(const [name,data] of [['rootSeed',roots],['cutWidth',cuts],['kickStart',kicks],['dyeLife',dyes]])
+      geo.setAttribute(name,new T.InstancedBufferAttribute(new Float32Array(data),4));
+    geo.instanceCount=roots.length/4;
+    const material=new T.ShaderMaterial({
+      uniforms:{uFrame:{value:0},uR:wave.uR,uCenter:wave.uCenter,uStrike:wave.uStrike},
+      side:T.DoubleSide,toneMapped:false,
+      vertexShader:`
+        attribute vec4 rootSeed,cutWidth,kickStart,dyeLife;
+        uniform vec3 uCenter;
+        uniform float uFrame,uR,uStrike;
+        varying vec3 brushUV,rgb;
+        void main(){
+          float seed=rootSeed.w,life=dyeLife.w;
+          vec3 p=rootSeed.xyz;
+          float grow,twist;
+          if(life>0.){
+            float t=clamp((uFrame-kickStart.w)/life,0.,1.);
+            grow=smoothstep(0.,.14,t)*(1.-smoothstep(.82,1.,t));
+            p+=kickStart.xyz*t;
+            p.y+=1.6*t*(1.-t);
+            twist=seed*6.28+t*(3.+seed*7.);
+          }else{
+            float front=uR-distance(p,uCenter)+1.65*(seed-.28);
+            grow=smoothstep(-.28,1.2,front);
+            float peel=.13+.79*exp2(-.31*abs(front-1.2))+.27*uStrike;
+            p+=kickStart.xyz*peel*grow;
+            twist=.61*sin(17.*seed+.043*uFrame);
+          }
+          grow*=smoothstep(.24,.91,-(viewMatrix*vec4(p,1.)).z);
+          if(grow<.012){gl_Position=vec4(2.,2.,2.,1.);return;}
+          vec3 axis=normalize(cutWidth.xyz);
+          vec3 side=normalize(cross(cameraPosition-p,axis)+vec3(.00001));
+          side=side*cos(twist)+cross(axis,side)*sin(twist);
+          vec3 normal=cross(axis,side);
+          float u=position.x,v=position.y;
+          float belly=4.*u*(1.-u);
+          float width=cutWidth.w*grow;
+          float bend=(seed-.5)*3.6*belly;
+          p+=cutWidth.xyz*((u-.5)*grow);
+          p+=side*width*(bend+v*(.21+.82*belly+.11*sin(16.*u+35.*seed)));
+          p+=normal*width*(.52*(1.-abs(v))+.32*belly);
+          brushUV=vec3(u,v,seed);
+          rgb=dyeLife.rgb*(1.14+.32*dot(normal,vec3(-.45,.76,.52))+.47*uStrike);
+          gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
+        }`,
+      fragmentShader:`
+        varying vec3 brushUV,rgb;
+        void main(){
+          float u=brushUV.x,v=brushUV.y,seed=brushUV.z;
+          float hair=sin(18.*v+seed*63.+u*2.4);
+          if(u>.91+.08*hair || abs(v)>.96+.04*hair)discard;
+          float gold=1.-smoothstep(.015,.23,abs(v-.12));
+          vec3 c=rgb*(.87+.17*v+.13*hair);
+          c+=vec3(1.,.83,.41)*(.56*gold+.25*smoothstep(.75,.96,v));
+          gl_FragColor=vec4(c,1.);
+          #include <colorspace_fragment>
+        }`});
+    const strokes=mesh(fx,geo,material);
+    strokes.frustumCulled=false;
+    return material.uniforms.uFrame;
+  }
+  const flightFrame=paintFlight();
 
   // 右下署名直接进入底片。点题句始终属于合片层。
   const overlay=new T.Scene(),ortho=new T.OrthographicCamera(-960,960,540,-540,.01,10);
@@ -286,27 +461,53 @@ function makeHall(canvas){
     camera.position.set(0,2,0);camera.rotation.set(0,0,0);
     camera.fov=36;camera.updateProjectionMatrix();
     for(const q of decrees){q.a.position.x=q.x;q.a.rotation.z=q.tilt;}
-    wave.uReserve.value=1;wave.uR.value=-1;
+    wave.uReserve.value=1;wave.uR.value=-1;wave.uStrike.value=0;
+    fx.visible=false;
     for(const b of blooms)b.obj.visible=false;
     return h;
+  }
+  function lightFlight(i){
+    fx.visible=true;flightFrame.value=i;
+    fire.localToWorld(blooms[0].obj.position.copy(tip));
+    for(const b of blooms){
+      const age=(i-b.f0)/W.FPS;
+      b.obj.visible=age>=0&&age<b.span;
+      if(!b.obj.visible)continue;
+      b.uniforms.age.value=age;
+      b.light.material.uniforms.power.value=(.36+1.78*Math.exp(-6.8*age))*(1-W.ramp(.33,1,age/b.span));
+    }
+    for(const {start,life,from,delta,light} of passes){
+      const t=(i-start)/life;
+      light.visible=t>0&&t<1;
+      if(!light.visible)continue;
+      light.position.copy(from).addScaledVector(delta,t);
+      light.position.y+=1.6*t*(1-t);
+      light.material.uniforms.power.value=1.86*W.ramp(0,.12,t)*(1-W.ramp(.84,1,t));
+    }
   }
   // 前 168 帧只用于展示同一空间的扩散、回吸和机械响应。尾 144 帧为合片底片。
   function study(i){
     const f=4056+i,h=pose(f);
-    if(i<168){
-      for(const b of blooms){
-        const age=(i-b.f0)/60;
-        b.obj.visible=age>0&&age<b.span;b.uniforms.age.value=age;
-      }
-      const a=W.ramp(0,16,i)*(1-W.ramp(142,168,i));
+    if(i>0&&i<168){
       const H=W.heart(i-15)+.66*W.heart(i-93);
-      const p=W.ramp(0,83,i)*(1-W.ramp(87,168,i));
+      const wide=W.ramp(28,71,i)*(1-W.ramp(105,157,i));
+      const bank=wide*Math.sin((i-60)*Math.PI/58);
+      const t=Math.min(i,(168-i)*1.13);
+      wave.uStrike.value=Math.max(0,H);
       wave.uReserve.value=1-W.ramp(0,52,i)*(1-W.ramp(116,168,i));
-      wave.uR.value=i===0?-1:Math.pow(p,2.95)*44+2.48*p-.46;
-      camera.position.z=-.16*p;camera.rotation.z=.023*Math.sin(Math.PI*2*i/168)*a;
-      fire.position.y+=.029*H+.039*p;
-      fire.rotation.z+=.057*H-.19*p;fire.rotation.x+=.12*p;
+      wave.uR.value=-.16+1.14*W.ramp(11,37,t)+6.9*W.ramp(20,64,t)
+        +13*W.ramp(37,80,t)+21*W.ramp(54,88,t);
+      // 真推轨配合开角。爆筒随动，前后景的视差由世界空间产生。
+      camera.position.set(.29*bank,2+.17*wide-.054*H,-travel(i)-.14*H);
+      camera.rotation.set(.061*wide+.014*H,.033*bank,.119*bank-.036*H);
+      camera.fov=36+26*wide+2.9*H;
+      camera.updateProjectionMatrix();
+      fire.position.x+=.20*bank;
+      fire.position.y+=camera.position.y-2+.049*H+.057*wide;
+      fire.position.z+=camera.position.z+.74*wide+.076*H;
+      fire.rotation.z+=.09*H-.20*wide+.11*bank;fire.rotation.x+=.12*wide;
       fire.scale.set(...W.scale(.68*H));
+      lightFlight(i);
       for(const q of decrees){
         const delay=q.index*2;
         const k=W.K(i-15-delay)+.64*W.K(i-54-delay)+W.K(i-93-delay);

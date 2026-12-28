@@ -120,6 +120,10 @@
     varying vec2 st;
     uniform vec3 uCenter, uBase, uLight;
     uniform float uReserve, uFog, uFloor;
+    #ifdef FAUVE
+      uniform vec3 uAccent;
+      uniform float uStrike;
+    #endif
     #ifdef GLYPH
       uniform sampler2D uStamp;
     #endif
@@ -186,6 +190,10 @@
       vec3 page=vec3(.89)*(.98-.31*shade+.095*grain+.052*wood)*(1.-.94*max(uBlack,0.));
       vec3 drawing=mix(page,ink,clamp(max(.95*h,outline),0.,1.));
 
+      #ifdef FAUVE
+        // 大笔沿石面回旋，短笔逆着长笔挑起。两层都锁在 UV 上。
+        b.y+=1.65*sin(.21*b.x+.14*b.y+2.4*bends)+.42*sin(.57*b.x-.19*b.y);
+      #endif
       vec2 m=dab(b*vec2(.15,.63))+ .53*dab(b*vec2(.32,1.46)+vec2(.71,.46));
       float top=(m.x+.2*grain+.1*wood)*aa;
       vec2 slope=vec2(dFdx(top),dFdy(top));
@@ -193,6 +201,34 @@
       float shine=pow(max(0.,dot(raised,normalize(L+V))),18.);
       float lit=clamp(.47+.55*dot(raised,L),0.,1.);
       float facets=.72*lit+.28*floor(lit*5.+.5)/5.;
+      #ifdef FAUVE
+        // 阴影仍有纯色。用整束笔锋换色，避免补色等量混成灰。
+        float load=vn(b*vec2(.083,.47));
+        float drag=vn(b*vec2(.35,2.1));
+        float turn=smoothstep(.54,.71,load+.58*m.y*aa+.15*bends);
+        vec3 dye=mix(uBase,uAccent,turn);
+        float body=clamp(.5+.74*m.y*aa+.36*grain+.21*wood,.06,.98);
+        vec3 pigment=dye*(.67+.53*facets+.68*body+uGlow);
+        float ridge=smoothstep(.62,1.16,top)*(.28+.72*facets);
+        vec3 butter=mix(vec3(1.,.62,.10),vec3(1.,.98,.74),facets);
+        pigment+=butter*(.55*shine+.48*ridge+.34*max(0.,slope.y));
+        pigment+=uStrike*(.19*dye+vec3(1.,.64,.24)*(.036+.25*ridge));
+        pigment=mix(pigment,vec3(.053,.012,.093),.58*outline);
+
+        // 成束的长飞白与离散漆点共用一个带符号距离，退潮时沿原路收回。
+        float bristles=(drag-.5)*aa;
+        float spit=smoothstep(.64,.89,load+.32*bristles+.21*m.y*aa);
+        float err=1.04*bends+.56*bristles+.56*(top-.53*aa)+1.22*spit;
+        float dist=length(wPos-uCenter);
+        float reach=uEdge*mix(.048,1.,smoothstep(.35,3.6,dist));
+        float field=uR-dist+reach*err;
+        float w=max(.52*fwidth(field),.013*reach);
+        float M=uR<0.?0.:smoothstep(-w,w,field);
+        float lip=(1.-smoothstep(.025,.22,abs(field)/reach))*M;
+        float heat=exp2(-3.6*abs(field)/reach)*M;
+        vec3 edge=pigment+vec3(1.,.31,.028)*.68*heat;
+        edge=mix(edge,vec3(1.,.95,.52),.84*lip);
+      #else
       vec3 pigment=mix(uBase*vec3(.29,.38,.64)+vec3(.009,.012,.033),
                        uBase*vec3(1.28,1.12,.99),facets);
       pigment*=max(.35,1.+.48*m.y*aa+.19*grain+.17*wood);
@@ -207,6 +243,7 @@
       if(uR<0.) M=0.;
       float lip=(1.-smoothstep(.014,.145,abs(field)/max(.0001,uEdge)))*M;
       vec3 edge=mix(pigment,vec3(1.,.60,.17),.40*lip);
+      #endif
       vec3 outCol=mix(drawing,edge,M);
       #ifdef GLYPH
         float imprint=texture2D(uStamp,st).r;
@@ -214,7 +251,11 @@
       #endif
       outCol*=1.-.47*shadow;
       float fog=smoothstep(5.,39.,-eyeP.z)*uFog;
+      #ifdef FAUVE
+      outCol=mix(outCol,mix(vec3(.91),vec3(.58,.92,1.),M),fog*(1.-.48*M));
+      #else
       outCol=mix(outCol,mix(vec3(.91),vec3(.20,.33,.64),M),fog);
+      #endif
       // 仅在共用首尾帧启用。1920×1080，屏幕坐标按 16:9 换算。
       vec2 screen=gl_FragCoord.xy/vec2(1920.,1080.);
       vec2 q=(screen-vec2(.50,.765))*vec2(2.21,3.93);
@@ -236,8 +277,14 @@
     const uniforms={...shared,uBase:{value:new T.Color(color)},uSpan:{value:new T.Vector2(...span)},
       uPanel:{value:opt.panel??0},uPitch:{value:opt.pitch??.043},uWood:{value:opt.wood??0},
       uTilt:{value:opt.tilt??.28},uGlow:{value:opt.glow??0},uBlack:{value:opt.black??0},uFloor:{value:opt.floor??0}};
-    if(opt.stamp)uniforms.uStamp={value:opt.stamp};
-    return new T.ShaderMaterial({uniforms,vertexShader:vert,fragmentShader:frag,defines:opt.stamp?{GLYPH:1}:{},
+    const defines={};
+    if(opt.stamp){uniforms.uStamp={value:opt.stamp};defines.GLYPH=1;}
+    if(opt.accent!=null){
+      uniforms.uAccent={value:new T.Color(opt.accent)};
+      uniforms.uStrike=shared.uStrike??{value:0};
+      defines.FAUVE=1;
+    }
+    return new T.ShaderMaterial({uniforms,vertexShader:vert,fragmentShader:frag,defines,
       side:opt.side??T.FrontSide,toneMapped:false});
   }
   // 平滑焊接法线的主体可加这层背壳。硬方体用 panel，避免棱角破口。

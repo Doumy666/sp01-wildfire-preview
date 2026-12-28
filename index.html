@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>韦斯莱烟花 · 试色与闭环 | 兜某妖 作品</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#131617;color:#f3eee3;font:14px/1.6 "Microsoft YaHei",sans-serif}
+main{width:min(1200px,94vw,calc((100vh - 236px)*1.7778));min-width:min(94vw,660px);margin:3vh auto 1em}
+header,footer,.row,nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{margin-bottom:14px;align-items:end}h1{font:normal clamp(19px,2vw,28px) "SimSun",serif;letter-spacing:.12em;margin:2px 0 0}
+small,samp{font:12px/1.3 Consolas,monospace;letter-spacing:.1em}small{color:#d89a74}
+#stage{position:relative;width:100%;aspect-ratio:16/9;isolation:isolate;background:#ebe9df;container-type:inline-size}
+canvas{display:block;width:100%;height:100%}
+#caption{position:absolute;top:24.08%;left:50%;transform:translate(-50%,-50%);text-align:center;white-space:nowrap;
+color:#181818;font:600 2.917cqw/1.15 "Noto Serif SC","STSong","SimSun",serif;letter-spacing:.14em;
+pointer-events:none;opacity:0}
+#safe{position:absolute;left:19%;top:13%;width:62%;height:22%;outline:1px dashed #9f4437;pointer-events:none}
+[hidden]{display:none!important}#err{position:absolute;inset:35% 12%;text-align:center;color:#631718}
+button{border:1px solid #45494b;border-radius:4px;background:transparent;color:#e9e6df;font:inherit;cursor:pointer;padding:.38em .88em}
+button:hover,button:focus-visible{border-color:#e89e7b;color:#ffb997}button.hot{background:#f2e8d5;color:#251f19;border-color:#f2e8d5}
+button.on{color:#ffb288;border-color:#a66750}nav{justify-content:flex-start;gap:6px}
+input{accent-color:#e99970;cursor:pointer}input[type=range]{flex:1;min-width:145px;margin:0}
+.row{margin:15px 0}.modes{display:flex;gap:1em;margin-left:auto;color:#cbc9c2}
+label{cursor:pointer;white-space:nowrap}label input{vertical-align:middle}footer{margin-top:15px;color:#aaa9a3;border-top:1px solid #353839;padding-top:10px;font-size:12px}
+#read{white-space:nowrap;font-variant-numeric:tabular-nums;color:#f7b58c;letter-spacing:.02em;font-size:14px}
+#status{color:#c1beb6}a{color:#f0c1a8;text-underline-offset:4px}
+@media(max-width:680px){main{margin-top:14px}header samp{display:none}.modes{margin:5px 0}#read{font-size:11px}button{padding:.35em .6em}}
+body.plate{margin:0;overflow:hidden}body.plate main{margin:0;min-width:0;width:100vw}
+body.plate main>:not(#stage){display:none}body.clean #caption,body.plate #safe{display:none}
+</style>
+<main>
+  <header><div><small>WILDFIRE  /  01 + 05</small><h1>韦斯莱烟花 · 试色与闭环</h1></div><samp>1920 × 1080　/　60 FPS　/　5.2 S</samp></header>
+  <div id="stage">
+    <canvas id="film" width="1920" height="1080" aria-label="悬浮的猩红烟花筒与黑白教育令长廊"></canvas>
+    <div id="caption">黑白的霍格沃茨，因他们而绚丽多彩</div>
+    <div id="safe" hidden></div>
+    <div id="err" hidden>未能初始化画面。请保留相邻的 JS 和 vendor 文件夹，并用支持 WebGL 2 的桌面浏览器打开。</div>
+  </div>
+  <div class="row">
+    <button class="hot" id="play" type="button">播放</button>
+    <input type="range" aria-label="样片帧号" id="seek" min="0" max="311" value="0" step="1">
+    <samp id="read"></samp>
+  </div>
+  <nav aria-label="观察位置">
+    <button data-i="0">首帧</button><button data-i="44">笔触前沿</button>
+    <button data-i="83">全彩</button><button data-i="124">回吸</button>
+    <button data-i="168">尾镜入点</button><button data-i="240">题字</button><button data-i="311">末帧</button>
+    <div class="modes"><label><input type="checkbox" checked id="titles">叠字预览</label>
+    <label><input type="checkbox" id="guides">文字安全区</label></div>
+  </nav>
+  <footer><span id="status"></span><span>轻点播放　·　拖动逐帧查看　·　<a href="https://github.com/Doumy666/sp01-wildfire-preview/blob/HEAD/五镜导演稿.md">完整五镜导演稿</a></span></footer>
+</main>
+<script src="./vendor/three.min.js"></script><script src="./wildfire.js"></script><script src="./hall.js"></script>
+<script>
+'use strict';
+const el=id=>document.getElementById(id);
+const mode=new URLSearchParams(location.search);
+if(mode.has('proof')||mode.has('clean'))document.body.classList.add('plate');
+if(mode.has('clean'))document.body.classList.add('clean');
+let i=0,running=false,ref=0,job=0;
+try{
+  let view, replacements=0;
+  window.ready=false;
+  function surfaces(){
+    if(view){
+      if(++replacements>3){
+        el('err').hidden=false;
+        throw new Error('WebGL context lost repeatedly');
+      }
+      const old=el('film');
+      old.replaceWith(old.cloneNode(false));
+    }
+    const film=el('film');
+    view=makeHall(film);
+    film.addEventListener('webglcontextlost',event=>{
+      event.preventDefault();
+      if(film!==el('film'))return;
+      stop();window.ready=false;
+      requestAnimationFrame(()=>{
+        if(film===el('film')&&!window.ready)at(i);
+      });
+    },{once:true});
+  }
+  const probe=new Uint8Array(4);
+  function at(n){
+    i=(n%312+312)%312;
+    let h;
+    for(;;){
+      if(!view||view.renderer.getContext().isContextLost())surfaces();
+      const gl=view.renderer.getContext();
+      h=view.study(i);
+      // 离线读取先做一次像素同步，软件 WebGL 冷启动异常时重建同一帧。
+      if(!running)gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,probe);
+      if(!gl.isContextLost())break;
+      window.ready=false;
+    }
+    window.ready=true;
+    el('caption').style.opacity=el('titles').checked?h.title:0;
+    el('read').textContent='F'+String(i).padStart(3,'0')+'　'+(i/60).toFixed(3)+' s';
+    el('seek').value=i;
+    el('status').textContent=i===0?'开场构图 · 未点燃　/　无声材质测试':i<168?'扩散与回吸测试　/　仅用于试色':'尾镜底片　·　全片 F'+(4056+i)+'　/　'+((4056+i)/60).toFixed(3)+' s　·　题字另合';
+    document.querySelectorAll('[data-i]').forEach(b=>b.classList.toggle('on',+b.dataset.i===i));
+  }
+  function stop(){running=false;cancelAnimationFrame(job);el('play').textContent='播放';}
+  function tick(t){
+    if(!running)return;
+    const f=Math.floor(Math.max(0,t-ref)*.06)%312;
+    if(f!==i)at(f);job=requestAnimationFrame(tick);
+  }
+  function play(){
+    if(running){stop();return;}
+    ref=performance.now()-i*1000/60;running=true;el('play').textContent='暂停';job=requestAnimationFrame(tick);
+  }
+  function jump(n){stop();at(n);}
+  // 抓取 #film 画布可得到带署名、无题字的原生画面。t 为样片局部秒。
+  window.render=t=>{if(!Number.isFinite(t))throw new TypeError('seconds');jump(Math.round(t*60));return i;};
+  window.renderTail=t=>window.render(2.8+t);
+  // 页面截图模式另等 GPU 与浏览器合成，避免首张截图只有 DOM 字幕。
+  window.renderProof=async t=>{
+    const frame=window.render(t);
+    await document.fonts.ready;
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    if(!window.ready||view.renderer.getContext().isContextLost())throw new Error('WebGL context lost');
+    return frame;
+  };
+  el('play').onclick=play;el('seek').oninput=e=>jump(+e.target.value);
+  el('titles').onchange=()=>{el('caption').style.opacity=el('titles').checked?Wildfire.home(4056+i).title:0;};
+  el('guides').onchange=()=>{el('safe').hidden=!el('guides').checked;};
+  document.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>jump(+b.dataset.i));
+  document.addEventListener('keydown',e=>{
+    if(e.altKey||e.ctrlKey||e.metaKey)return;
+    if(e.code==='Space'&&!['BUTTON','INPUT'].includes(e.target.tagName)){e.preventDefault();play();}
+    if(e.code==='ArrowLeft'||e.code==='ArrowRight'){e.preventDefault();jump(i+(e.code==='ArrowLeft'?-1:1));}
+  });
+  at(0);
+}catch(e){el('err').hidden=false;throw e}
+</script>
+</html>
